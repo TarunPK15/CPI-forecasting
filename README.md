@@ -9,7 +9,7 @@ This project develops an applied econometric pipeline to forecast the Indian Hea
   - `data_prep.py`: Cleans and merges multiple Excel/CSV files into a unified monthly dataset.
   - `eda.py`: Performs Exploratory Data Analysis, generating line plots and ACF/PACF charts.
   - `tests.py`: Conducts Augmented Dickey-Fuller (ADF) tests for unit roots and Johansen tests for cointegration.
-  - `models.py`: Fits and evaluates the three core econometric models on a Train/Test split.
+  - `models.py`: Fits and evaluates the four core econometric models on a Train/Test split.
   - `forecast.py`: Uses the full dataset to generate out-of-sample forecasts up to 2035 with 95% confidence intervals.
 - `results/`: Directory containing generated plots, summaries, and textual reports (stationarity, cointegration, model evaluation).
 - `main.py`: The master execution script that runs the entire pipeline end-to-end.
@@ -17,8 +17,7 @@ This project develops an applied econometric pipeline to forecast the Indian Hea
 ## Dependencies
 - `pandas` (Data manipulation)
 - `numpy` (Numerical computing)
-- `statsmodels` (Econometric modeling, VAR, VECM, ADF, ARMAX)
-- `arch` (Volatility modeling, GARCH-X)
+- `statsmodels` (Econometric modeling, VAR, VECM, ADF, ARDL, ARMAX)
 - `matplotlib` (Data visualization)
 - `scikit-learn` (Metrics calculation like RMSE, MAE)
 - `openpyxl`, `xlrd` (Excel parsing)
@@ -78,7 +77,7 @@ If you prefer to review the outputs of each stage individually or debug specific
    ```
    *Output: `results/stationarity_cointegration_report.txt`*
 
-4. **Model Evaluation**: Train the VAR and GARCH-X models on a split dataset and calculate RMSE/MAE.
+4. **Model Evaluation**: Train the VAR, ARDL, and ARDL+Controls models on a split dataset and calculate RMSE/MAE.
    ```bash
    python src/models.py
    ```
@@ -118,17 +117,81 @@ $$ Z_t = \begin{bmatrix} \Delta \text{CPI}_t \\ \Delta \text{Miscellaneous}_t \\
 
 *Note: Since the variables exhibit cointegration based on the Johansen test, estimating a VAR on differenced data provides robust short-term forecasting, though a structural VECM could explicitly model the long-run adjustment.*
 
-### Model 3: Volatility Augmented (GARCH-X)
-Exchange rate shocks (USD/INR) exhibit volatility clustering. We use a **Generalized Autoregressive Conditional Heteroskedasticity (GARCH(1,1))** model to estimate the time-varying volatility of the USD/INR returns. We then include this estimated conditional volatility as an exogenous shock (the 'X') in an **ARMAX** model for Headline CPI. This captures how uncertainty in external markets translates into domestic inflation.
+### Model 3: Autoregressive Distributed Lag — ARDL(1, 1, 1)
 
-**Formulas:**
-1. **USD/INR Volatility Model (GARCH(1,1))**:
-   Let $r_t = \Delta \log(\text{USD/INR})_t$. The conditional variance $\sigma_t^2$ is modeled as:
-   $$ r_t = \mu_r + a_t, \quad a_t = \sigma_t z_t $$
-   $$ \sigma_t^2 = \omega + \alpha a_{t-1}^2 + \beta \sigma_{t-1}^2 $$
-   Where $z_t \sim N(0,1)$, $\alpha$ is the ARCH term (impact of recent shocks), and $\beta$ is the GARCH term (persistence of volatility).
+To quantify the specific distributed-lag impacts of food and fuel price shocks on Headline CPI, we employ an **Autoregressive Distributed Lag (ARDL)** model. Unlike the full VAR system (Models 1 & 2), ARDL focuses on a single equation for `Δ Headline CPI`, conditioning on its own past values and the current and lagged changes in the two key drivers from Model 1: `Food_and_Beverages` and `Fuel_and_Light`.
 
-2. **CPI Mean Equation (ARMAX(1,1))**:
-   The extracted conditional volatility $\hat{\sigma}_t$ is injected as an exogenous covariate:
-   $$ \Delta \text{CPI}_t = c + \phi_1 \Delta \text{CPI}_{t-1} + \gamma \hat{\sigma}_{t} + \theta_1 \epsilon_{t-1} + \epsilon_t $$
-   Where $\gamma$ captures the direct impact of exchange rate volatility on domestic headline inflation.
+#### Lag-Order Selection
+
+Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary criterion) and **BIC** (secondary), with out-of-sample RMSE and MAE computed on the **test set (2024–2025)**:
+
+| Specification  | AIC      | BIC      | RMSE   | MAE    |
+|----------------|----------|----------|--------|--------|
+| ARDL(1, 1, 1)  | **−53.32** | **−34.68** | **0.3647** | **0.2738** |
+| ARDL(2, 2, 2)  | −50.71   | −24.17   | 0.4078 | 0.3071 |
+| ARDL(3, 3, 3)  | −48.59   | −14.21   | 0.4758 | 0.3668 |
+
+**Winner: ARDL(1, 1, 1)** — It achieves the most negative (i.e., best) AIC and BIC across all three candidates, and also delivers the lowest RMSE and MAE on the held-out test set. Adding more lags overfits the short training sample without improving predictive accuracy.
+
+#### Model Specification
+
+The selected model, **ARDL(1, 1, 1)**, is defined on first-differenced data as:
+
+$$
+\Delta \text{CPI}_t = c
+  + \phi_1\, \Delta \text{CPI}_{t-1}
+  + \beta_{10}\, \Delta \text{Food}_t + \beta_{11}\, \Delta \text{Food}_{t-1}
+  + \gamma_{10}\, \Delta \text{Fuel}_t + \gamma_{11}\, \Delta \text{Fuel}_{t-1}
+  + \epsilon_t
+$$
+
+Where:
+- $p = 1$: one autoregressive lag of the dependent variable $\Delta\text{CPI}$
+- $q_1 = 1$: one distributed lag for $\Delta\text{Food\_and\_Beverages}$ (current + one lag)
+- $q_2 = 1$: one distributed lag for $\Delta\text{Fuel\_and\_Light}$ (current + one lag)
+- $c$ is a constant term; $\epsilon_t \sim \text{WN}(0, \sigma^2)$
+
+---
+
+### Model 4: ARDL with Macro Controls — ARDL4(1, 1, 1ctrl)
+
+Model 4 extends Model 3 by adding **five macro control variables** as additional exogenous regressors, capturing the external policy and financial environment that Model 3 ignores. The controls are borrowed from the Model 2 VAR: `Log_USD_INR`, `Repo_Rate`, `Log_Reserve_Money`, `Log_Trade_Balance`, and `Log_Forex_Reserves`.
+
+This allows the ARDL framework to attribute short-run CPI dynamics to both the direct supply-side shocks (food and fuel) and the broader monetary and external sector conditions simultaneously.
+
+#### Lag-Order Selection
+
+Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary) and **BIC** (secondary). Food/fuel lags are varied across candidates; control variable lags are kept at 1 to limit parameter proliferation:
+
+| Specification            | AIC      | BIC    | RMSE   | MAE    |
+|--------------------------|----------|--------|--------|--------|
+| **ARDL4(1, food/fuel=1, ctrl=1)** | **−44.51** | 0.77 | **0.6064** | **0.4471** |
+| ARDL4(1, food/fuel=2, ctrl=1) | −43.78 | 6.82 | 0.6580 | 0.5056 |
+| ARDL4(2, food/fuel=2, ctrl=1) | −41.94 | 11.14 | 0.6403 | 0.4847 |
+
+**Winner: ARDL4(1, 1, 1ctrl)** — Achieves the lowest AIC. Note that Model 4 has higher RMSE than Model 3 on the test set because adding 5 extra parameters with only 1 lag each increases the in-sample fit penalty while reducing parsimony. The model is theoretically richer, capturing monetary and external sector channels.
+
+#### Model Specification
+
+The selected model, **ARDL4(1, 1, 1ctrl)**, is defined on first-differenced data as:
+
+$$
+\Delta \text{CPI}_t = c
+  + \phi_1\, \Delta \text{CPI}_{t-1}
+  + \beta_{10}\, \Delta \text{Food}_t + \beta_{11}\, \Delta \text{Food}_{t-1}
+  + \gamma_{10}\, \Delta \text{Fuel}_t + \gamma_{11}\, \Delta \text{Fuel}_{t-1}
+  + \delta_1\, \Delta \log(\text{USD/INR})_t + \delta_2\, \Delta \log(\text{USD/INR})_{t-1}
+  + \lambda_1\, \Delta \text{RepoRate}_t + \lambda_2\, \Delta \text{RepoRate}_{t-1}
+  + \mu_1\, \Delta \log(\text{ReserveM})_t + \mu_2\, \Delta \log(\text{ReserveM})_{t-1}
+  + \nu_1\, \Delta \log(\text{TradeBal})_t + \nu_2\, \Delta \log(\text{TradeBal})_{t-1}
+  + \rho_1\, \Delta \log(\text{Forex})_t + \rho_2\, \Delta \log(\text{Forex})_{t-1}
+  + \epsilon_t
+$$
+
+Where:
+- $p = 1$: one AR lag for $\Delta\text{CPI}$
+- $q_{\text{food}} = q_{\text{fuel}} = 1$: one distributed lag for food and fuel shocks
+- $q_{\text{ctrl}} = 1$: one distributed lag for each of the five macro controls
+- $c$ is a constant term; $\epsilon_t \sim \text{WN}(0, \sigma^2)$
+
+**For out-of-sample forecasting**, the future values of the macro controls are sourced from the Model 2 VAR projections, ensuring full consistency across the pipeline.
