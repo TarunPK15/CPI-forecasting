@@ -33,7 +33,7 @@ def main():
     tests.run_tests(df, results_dir)
     
     # 4. Econometric Modeling & Evaluation
-    print("\n[4/5] Running Econometric Models (VAR, GARCH-X)...")
+    print("\n[4/5] Running Econometric Models (VAR, ARDL, ARDL+Controls)...")
     import models
     metrics = models.evaluate_models(df, results_dir)
     

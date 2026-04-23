@@ -57,42 +57,130 @@ def evaluate_models(df, results_dir="results"):
     report_lines.append(f"  RMSE: {rmse2:.4f}")
     report_lines.append(f"  MAE: {mae2:.4f}\n")
     
-    # --- MODEL 3: GARCH-X (Volatility Augmented) ---
-    # 1. Fit GARCH(1,1) on Log_USD_INR returns (differences)
-    garch = arch_model(train_diff['Log_USD_INR'] * 100, vol='Garch', p=1, q=1) # scale by 100 for optimizer
-    res_garch = garch.fit(disp='off')
-    # Get conditional volatility for train
-    vol_train = res_garch.conditional_volatility / 100
-    
-    # Forecast volatility for test
-    forecasts = res_garch.forecast(horizon=len(test_diff))
-    vol_test_variance = forecasts.variance.values[-1, :]
-    vol_test = np.sqrt(vol_test_variance) / 100
-    
-    # 2. Fit ARMAX on Headline_CPI differences using vol_train as exog
-    model3 = ARIMA(train_diff['Headline_CPI'], exog=vol_train, order=(1, 0, 1))
-    res3 = model3.fit()
-    
-    # Forecast ARMAX using forecasted volatility
-    fc3_diff = res3.forecast(steps=len(test_diff), exog=vol_test)
-    fc3_cpi = last_train_cpi + np.cumsum(fc3_diff.values)
-    
-    rmse3 = np.sqrt(mean_squared_error(test['Headline_CPI'], fc3_cpi))
-    mae3 = mean_absolute_error(test['Headline_CPI'], fc3_cpi)
-    report_lines.append("Model 3: GARCH-X (ARMAX for CPI with USD_INR Volatility as exogenous shock)")
+    # --- MODEL 3: ARDL (Autoregressive Distributed Lag) ---
+    # Three candidate specifications are evaluated; the best is chosen by AIC.
+    #   Candidate A: ARDL(1,1,1) — 1 AR lag for CPI, 1 distributed lag each for Food & Fuel
+    #   Candidate B: ARDL(2,2,2) — 2 AR lags for CPI, 2 distributed lags each for Food & Fuel
+    #   Candidate C: ARDL(3,3,3) — 3 AR lags for CPI, 3 distributed lags each for Food & Fuel
+    from statsmodels.tsa.ardl import ARDL
+
+    endog_train = train_diff['Headline_CPI']
+    exog_train  = train_diff[['Food_and_Beverages', 'Fuel_and_Light']]
+    exog_test   = test_diff[['Food_and_Beverages', 'Fuel_and_Light']]
+
+    ardl_candidates = [
+        ("ARDL(1,1,1)", 1, {"Food_and_Beverages": 1, "Fuel_and_Light": 1}),
+        ("ARDL(2,2,2)", 2, {"Food_and_Beverages": 2, "Fuel_and_Light": 2}),
+        ("ARDL(3,3,3)", 3, {"Food_and_Beverages": 3, "Fuel_and_Light": 3}),
+    ]
+
+    report_lines.append("--- Model 3: ARDL Candidate Comparison (dependent: Delta CPI | exog: Food, Fuel) ---")
+    report_lines.append(f"  {'Specification':<18} {'AIC':>10} {'BIC':>10} {'RMSE':>10} {'MAE':>10}")
+    report_lines.append("  " + "-"*58)
+
+    best_aic    = np.inf
+    best_label  = None
+    best_fc     = None
+    best_res3   = None
+
+    for label, ar_lags, exog_orders in ardl_candidates:
+        m = ARDL(endog_train, lags=ar_lags, exog=exog_train, order=exog_orders, trend='c')
+        r = m.fit()
+        fc_diff = r.forecast(steps=len(test_diff), exog=exog_test)
+        fc_lvl  = last_train_cpi + np.cumsum(fc_diff.values)
+        rmse_c  = np.sqrt(mean_squared_error(test['Headline_CPI'], fc_lvl))
+        mae_c   = mean_absolute_error(test['Headline_CPI'], fc_lvl)
+        report_lines.append(
+            f"  {label:<18} {r.aic:>10.4f} {r.bic:>10.4f} {rmse_c:>10.4f} {mae_c:>10.4f}"
+        )
+        if r.aic < best_aic:
+            best_aic   = r.aic
+            best_label = label
+            best_fc    = fc_lvl
+            best_res3  = r
+
+    report_lines.append("  " + "-"*58)
+    report_lines.append(f"  Selected: {best_label}  (lowest AIC = {best_aic:.4f})\n")
+
+    fc3_cpi = best_fc
+    rmse3   = np.sqrt(mean_squared_error(test['Headline_CPI'], fc3_cpi))
+    mae3    = mean_absolute_error(test['Headline_CPI'], fc3_cpi)
+    report_lines.append(f"Model 3: {best_label} — ARDL (Headline CPI with Food and Fuel distributed lags)")
     report_lines.append(f"  RMSE: {rmse3:.4f}")
     report_lines.append(f"  MAE: {mae3:.4f}\n")
-    
+
+    # --- MODEL 4: ARDL with Controls (Food, Fuel + Macro Variables) ---
+    # Extends Model 3 by adding macro controls as additional exog regressors.
+    # Controls: Log_USD_INR, Repo_Rate, Log_Reserve_Money, Log_Trade_Balance, Log_Forex_Reserves
+    # Three candidates tested — food/fuel lags vary (1, 2, 2); controls pinned at 1 lag.
+    #   Candidate A: ARDL(1 | food=1, fuel=1, controls=1)
+    #   Candidate B: ARDL(1 | food=2, fuel=2, controls=1)
+    #   Candidate C: ARDL(2 | food=2, fuel=2, controls=1)
+
+    ctrl_cols = ['Log_USD_INR', 'Repo_Rate', 'Log_Reserve_Money', 'Log_Trade_Balance', 'Log_Forex_Reserves']
+    exog4_train = train_diff[['Food_and_Beverages', 'Fuel_and_Light'] + ctrl_cols]
+    exog4_test  = test_diff[['Food_and_Beverages', 'Fuel_and_Light'] + ctrl_cols]
+
+    def _ctrl_order(food_fuel_lag):
+        """Build an exog order dict: food/fuel use food_fuel_lag, controls use 1."""
+        od = {c: food_fuel_lag for c in ['Food_and_Beverages', 'Fuel_and_Light']}
+        od.update({c: 1 for c in ctrl_cols})
+        return od
+
+    ardl4_candidates = [
+        ("ARDL4(1,1,1ctrl)", 1, _ctrl_order(1)),
+        ("ARDL4(1,2,1ctrl)", 1, _ctrl_order(2)),
+        ("ARDL4(2,2,1ctrl)", 2, _ctrl_order(2)),
+    ]
+
+    report_lines.append("--- Model 4: ARDL+Controls Candidate Comparison (exog: Food, Fuel, USD_INR, Repo, ReserveM, TradeBal, Forex) ---")
+    report_lines.append(f"  {'Specification':<22} {'AIC':>10} {'BIC':>10} {'RMSE':>10} {'MAE':>10}")
+    report_lines.append("  " + "-"*62)
+
+    best4_aic   = np.inf
+    best4_label = None
+    best4_fc    = None
+
+    for label, ar_lags, exog_orders in ardl4_candidates:
+        m4 = ARDL(endog_train, lags=ar_lags, exog=exog4_train, order=exog_orders, trend='c')
+        r4 = m4.fit()
+        fc4_diff = r4.forecast(steps=len(test_diff), exog=exog4_test)
+        fc4_lvl  = last_train_cpi + np.cumsum(fc4_diff.values)
+        rmse_c4  = np.sqrt(mean_squared_error(test['Headline_CPI'], fc4_lvl))
+        mae_c4   = mean_absolute_error(test['Headline_CPI'], fc4_lvl)
+        report_lines.append(
+            f"  {label:<22} {r4.aic:>10.4f} {r4.bic:>10.4f} {rmse_c4:>10.4f} {mae_c4:>10.4f}"
+        )
+        if r4.aic < best4_aic:
+            best4_aic   = r4.aic
+            best4_label = label
+            best4_fc    = fc4_lvl
+            best4_order = exog_orders
+            best4_arlags = ar_lags
+
+    report_lines.append("  " + "-"*62)
+    report_lines.append(f"  Selected: {best4_label}  (lowest AIC = {best4_aic:.4f})\n")
+
+    fc4_cpi = best4_fc
+    rmse4   = np.sqrt(mean_squared_error(test['Headline_CPI'], fc4_cpi))
+    mae4    = mean_absolute_error(test['Headline_CPI'], fc4_cpi)
+    report_lines.append(f"Model 4: {best4_label} — ARDL with Controls (Food, Fuel + Macro Variables)")
+    report_lines.append(f"  RMSE: {rmse4:.4f}")
+    report_lines.append(f"  MAE: {mae4:.4f}\n")
+
     with open(os.path.join(results_dir, "model_evaluation_report.txt"), "w") as f:
         f.write("\n".join(report_lines))
-        
+
     print("Saved model evaluation reports to results/model_evaluation_report.txt")
-    
+
     # Return metrics for reference
     return {
         'Model1': {'RMSE': rmse1, 'MAE': mae1},
         'Model2': {'RMSE': rmse2, 'MAE': mae2},
-        'Model3': {'RMSE': rmse3, 'MAE': mae3}
+        'Model3': {'RMSE': rmse3, 'MAE': mae3},
+        'Model4': {'RMSE': rmse4, 'MAE': mae4},
+        '_ardl4_best_ar': best4_arlags,
+        '_ardl4_best_order': best4_order,
     }
 
 if __name__ == "__main__":
