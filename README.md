@@ -94,28 +94,57 @@ If you prefer to review the outputs of each stage individually or debug specific
 ### Stationarity and Cointegration
 Macroeconomic variables are rarely stationary. We use the **Augmented Dickey-Fuller (ADF) Test** to check for unit roots. If variables are $I(1)$ (stationary only after first differencing), we test for long-run relationships using the **Johansen Cointegration Test**. The presence of cointegration suggests that a Vector Error Correction Model (VECM) or VAR in levels/differences can be used to capture both short-term dynamics and long-term equilibrium.
 
-### Model 1: Benchmark VAR
+### Model 1: Benchmark OLS (Single-Equation)
 The traditional approach models CPI based primarily on volatile components like Food and Fuel.
-We estimate a Vector Autoregression (VAR) on the first differences of `Headline CPI`, `Food_and_Beverages`, and `Fuel_and_Light`. VAR captures the linear interdependencies among these endogenous variables.
+We estimate a **single-equation OLS regression** where the change in Headline CPI is the dependent variable and the **lag-1 levels** of CPI, Food, and Fuel are the independent variables.
 
 **Formula:**
-$$ Y_t = c + A_1 Y_{t-1} + A_2 Y_{t-2} + \dots + A_p Y_{t-p} + u_t $$
-Where $Y_t$ is a $3 \times 1$ vector of endogenous variables at time $t$:
-$$ Y_t = \begin{bmatrix} \Delta \text{CPI}_t \\ \Delta \text{Food\_and\_Beverages}_t \\ \Delta \text{Fuel\_and\_Light}_t \end{bmatrix} $$
-$c$ is a vector of constants, $A_i$ are $3 \times 3$ coefficient matrices, and $u_t$ is a vector of error terms.
-### Model 2: Proposed VAR (Miscellaneous, Housing, & Macro Controls)
-Modern inflation is increasingly driven by sticky components (Housing, Services) and external shocks. We expand the VAR framework to include:
-- `Miscellaneous` (often used as a proxy for Services in Indian CPI)
-- `Housing`
-- `Log_USD_INR`
-- `Macro Controls` (Repo Rate, Log Reserve Money, Log Trade Balance, Log Forex Reserves)
+$$
+\Delta \text{CPI}_t = c
+  + \alpha_1\, \text{CPI}_{t-1}
+  + \beta_1\, \text{Food}_t
+  + \gamma_1\, \text{Fuel}_t
+  + u_t
+$$
+
+Where:
+- $\Delta \text{CPI}_t = \text{CPI}_t - \text{CPI}_{t-1}$ is the **dependent variable** (month-on-month change in Headline CPI)
+- $\text{CPI}_{t-1}$ is the **only lagged variable** (own lag of CPI)
+- $\text{Food}_t$, $\text{Fuel}_t$ are **contemporaneous independent variables** (Food and Beverages, Fuel and Light at time $t$)
+- $c$ is a constant; $u_t$ is the error term
+
+### Model 2: Proposed OLS (Single-Equation, CPI in Levels)
+Modern inflation is increasingly driven by sticky components (Housing, Services) and external shocks. We estimate a **single-equation OLS regression** where the **level of Headline CPI** is the dependent variable and the **lag-1 level** of CPI and the **contemporaneous values** of all other predictors are the independent variables:
+- `CPI_{t-1}` (own lag — only lagged variable)
+- `Food_and_Beverages_t`, `Fuel_and_Light_t` (supply-side shocks)
+- `Miscellaneous_t` (proxy for Services)
+- `Housing_t`
+- `Log_USD_INR_t`
+- `Repo_Rate_t`, `Log_Reserve_Money_t`, `Log_Trade_Balance_t`, `Log_Forex_Reserves_t`
 
 **Formula:**
-$$ Z_t = \mu + B_1 Z_{t-1} + B_2 Z_{t-2} + \dots + B_p Z_{t-p} + \varepsilon_t $$
-Where $Z_t$ is an $8 \times 1$ vector of differenced endogenous variables:
-$$ Z_t = \begin{bmatrix} \Delta \text{CPI}_t \\ \Delta \text{Miscellaneous}_t \\ \Delta \text{Housing}_t \\ \Delta \log(\text{USD/INR})_t \\ \Delta \text{Repo\_Rate}_t \\ \Delta \log(\text{Reserve\_Money})_t \\ \Delta \log(\text{Trade\_Balance})_t \\ \Delta \log(\text{Forex\_Reserves})_t \end{bmatrix} $$
+$$
+\text{CPI}_t = \mu
+  + \phi_1\, \text{CPI}_{t-1}
+  + \alpha_1\, \text{Food}_t
+  + \alpha_2\, \text{Fuel}_t
+  + \beta_1\, \text{Misc}_t
+  + \beta_2\, \text{Housing}_t
+  + \beta_3\, \log(\text{USD/INR})_t
+  + \beta_4\, \text{RepoRate}_t
+  + \beta_5\, \log(\text{ReserveM})_t
+  + \beta_6\, \log(\text{TradeBal})_t
+  + \beta_7\, \log(\text{Forex})_t
+  + \varepsilon_t
+$$
 
-*Note: Since the variables exhibit cointegration based on the Johansen test, estimating a VAR on differenced data provides robust short-term forecasting, though a structural VECM could explicitly model the long-run adjustment.*
+Where:
+- $\text{CPI}_t$ is the **dependent variable** (level of Headline CPI)
+- $\text{CPI}_{t-1}$ is the **only lagged variable** (own lag)
+- All other right-hand-side terms are **contemporaneous independent variables** at time $t$
+- $\mu$ is a constant; $\varepsilon_t$ is the error term
+
+*Note: Since CPI is persistent (near unit root), including $\text{CPI}_{t-1}$ as a regressor makes this an autoregressive (AR(1)-augmented) specification in levels, capturing the strong momentum in CPI while allowing all macro controls to influence the level jointly.*
 
 ### Model 3: Autoregressive Distributed Lag — ARDL(1, 1, 1)
 
@@ -123,15 +152,17 @@ To quantify the specific distributed-lag impacts of food and fuel price shocks o
 
 #### Lag-Order Selection
 
-Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary criterion) and **BIC** (secondary), with out-of-sample RMSE and MAE computed on the **test set (2024–2025)**:
+Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary criterion) and **BIC** (secondary), with out-of-sample RMSE and MAE computed on the **test set (2024–2025)**. The AR lag is **fixed at 1** across all candidates; only the distributed lags for Food and Fuel are varied:
 
 | Specification  | AIC      | BIC      | RMSE   | MAE    |
 |----------------|----------|----------|--------|--------|
-| ARDL(1, 1, 1)  | **−53.32** | **−34.68** | **0.3647** | **0.2738** |
-| ARDL(2, 2, 2)  | −50.71   | −24.17   | 0.4078 | 0.3071 |
-| ARDL(3, 3, 3)  | −48.59   | −14.21   | 0.4758 | 0.3668 |
+| **ARDL(1, 1, 1)**  | **−53.32** | **−34.68** | **0.3647** | **0.2738** |
+| ARDL(1, 2, 2)  | −52.52   | −28.55   | 0.4213 | 0.3213 |
+| ARDL(1, 3, 3)  | −51.40   | −22.10   | 0.4798 | 0.3632 |
 
-**Winner: ARDL(1, 1, 1)** — It achieves the most negative (i.e., best) AIC and BIC across all three candidates, and also delivers the lowest RMSE and MAE on the held-out test set. Adding more lags overfits the short training sample without improving predictive accuracy.
+*(Values populated after running the pipeline)*
+
+**Winner: ARDL(1, 1, 1)** — Achieves the lowest AIC among the three candidates. With the AR lag fixed at 1, adding more distributed lags for Food and Fuel worsens both AIC and out-of-sample RMSE, confirming that a single contemporaneous + one-lag structure is sufficient.
 
 #### Model Specification
 
@@ -161,37 +192,36 @@ This allows the ARDL framework to attribute short-run CPI dynamics to both the d
 
 #### Lag-Order Selection
 
-Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary) and **BIC** (secondary). Food/fuel lags are varied across candidates; control variable lags are kept at 1 to limit parameter proliferation:
+Three candidate specifications were evaluated on the **training set (2015–2023)** using **AIC** (primary) and **BIC** (secondary). Food/fuel lags are kept at 1 (t and t-1); control variable lags are tested at 0 (only contemporaneous) vs 1 (t and t-1):
 
 | Specification            | AIC      | BIC    | RMSE   | MAE    |
 |--------------------------|----------|--------|--------|--------|
-| **ARDL4(1, food/fuel=1, ctrl=1)** | **−44.51** | 0.77 | **0.6064** | **0.4471** |
-| ARDL4(1, food/fuel=2, ctrl=1) | −43.78 | 6.82 | 0.6580 | 0.5056 |
-| ARDL4(2, food/fuel=2, ctrl=1) | −41.94 | 11.14 | 0.6403 | 0.4847 |
+| **ARDL4(1, 1, 0ctrl)** | **−49.39** | **−17.43** | 0.6112 | 0.4506 |
+| ARDL4(1, 1, 1ctrl) | −44.51 | 0.77 | **0.6064** | **0.4471** |
 
-**Winner: ARDL4(1, 1, 1ctrl)** — Achieves the lowest AIC. Note that Model 4 has higher RMSE than Model 3 on the test set because adding 5 extra parameters with only 1 lag each increases the in-sample fit penalty while reducing parsimony. The model is theoretically richer, capturing monetary and external sector channels.
+**Winner: ARDL4(1, 1, 0ctrl)** — Achieves the lowest AIC. While the out-of-sample RMSE is very slightly higher for the 0-lag controls, adding 5 extra lagged parameter terms heavily penalizes the AIC and BIC. Therefore, using the contemporaneous control variables only (0 lag) provides the best balance of model fit and parsimony.
 
 #### Model Specification
 
-The selected model, **ARDL4(1, 1, 1ctrl)**, is defined on first-differenced data as:
+The selected model, **ARDL4(1, 1, 0ctrl)**, is defined on first-differenced data as:
 
 $$
 \Delta \text{CPI}_t = c
   + \phi_1\, \Delta \text{CPI}_{t-1}
   + \beta_{10}\, \Delta \text{Food}_t + \beta_{11}\, \Delta \text{Food}_{t-1}
   + \gamma_{10}\, \Delta \text{Fuel}_t + \gamma_{11}\, \Delta \text{Fuel}_{t-1}
-  + \delta_1\, \Delta \log(\text{USD/INR})_t + \delta_2\, \Delta \log(\text{USD/INR})_{t-1}
-  + \lambda_1\, \Delta \text{RepoRate}_t + \lambda_2\, \Delta \text{RepoRate}_{t-1}
-  + \mu_1\, \Delta \log(\text{ReserveM})_t + \mu_2\, \Delta \log(\text{ReserveM})_{t-1}
-  + \nu_1\, \Delta \log(\text{TradeBal})_t + \nu_2\, \Delta \log(\text{TradeBal})_{t-1}
-  + \rho_1\, \Delta \log(\text{Forex})_t + \rho_2\, \Delta \log(\text{Forex})_{t-1}
+  + \delta_1\, \Delta \log(\text{USD/INR})_t
+  + \lambda_1\, \Delta \text{RepoRate}_t
+  + \mu_1\, \Delta \log(\text{ReserveM})_t
+  + \nu_1\, \Delta \log(\text{TradeBal})_t
+  + \rho_1\, \Delta \log(\text{Forex})_t
   + \epsilon_t
 $$
 
 Where:
 - $p = 1$: one AR lag for $\Delta\text{CPI}$
 - $q_{\text{food}} = q_{\text{fuel}} = 1$: one distributed lag for food and fuel shocks
-- $q_{\text{ctrl}} = 1$: one distributed lag for each of the five macro controls
+- $q_{\text{ctrl}} = 0$: only contemporaneous terms for the five macro controls
 - $c$ is a constant term; $\epsilon_t \sim \text{WN}(0, \sigma^2)$
 
 **For out-of-sample forecasting**, the future values of the macro controls are sourced from the Model 2 VAR projections, ensuring full consistency across the pipeline.
