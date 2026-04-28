@@ -3,7 +3,7 @@
 This project develops an applied econometric pipeline to forecast the Indian Headline Consumer Price Index (CPI). It evaluates traditional benchmark models against proposed models that incorporate services, housing, and external macroeconomic shocks (proxied by the USD/INR exchange rate, repo rate, money supply, trade balance, and forex reserves).
 
 ## Project Structure
-- `data/raw/`: Directory containing raw `.csv` and `.xlsx` datasets from the RBI DBIE and other sources.
+- `data/raw/`: Directory containing raw `.xlsx` datasets from the RBI DBIE and FRED (Federal Reserve Economic Data). The USD/INR exchange rate is sourced from **DEXINUS.xlsx** (FRED daily series), all other macro series from the RBI DBIE.
 - `data/processed_data.csv`: The combined, aligned, and interpolated monthly panel data from Jan 2015 to Dec 2025.
 - `src/`: Contains all the Python modules for the MVP pipeline.
   - `data_prep.py`: Cleans and merges multiple Excel/CSV files into a unified monthly dataset.
@@ -95,27 +95,50 @@ If you prefer to review the outputs of each stage individually or debug specific
 Macroeconomic variables are rarely stationary. We use the **Augmented Dickey-Fuller (ADF) Test** to check for unit roots. If variables are $I(1)$ (stationary only after first differencing), we test for long-run relationships using the **Johansen Cointegration Test**. The presence of cointegration suggests that a Vector Error Correction Model (VECM) or VAR in levels/differences can be used to capture both short-term dynamics and long-term equilibrium.
 
 ### Model 1: Benchmark VAR
-The traditional approach models CPI based primarily on volatile components like Food and Fuel.
-We estimate a Vector Autoregression (VAR) on the first differences of `Headline CPI`, `Food_and_Beverages`, and `Fuel_and_Light`. VAR captures the linear interdependencies among these endogenous variables.
+
+The traditional approach models CPI based primarily on the two most volatile sub-indices: Food and Fuel.
+A Vector Autoregression (VAR) is estimated on the **first differences** of three endogenous variables. The lag order $p$ is selected automatically by minimising the **Akaike Information Criterion (AIC)** on the training set (2015–2023).
+
+**Endogenous variables:**
+
+| Variable | Description |
+|---|---|
+| `Headline_CPI` | All-India Combined CPI General Index |
+| `Food_and_Beverages` | CPI sub-index A.1 |
+| `Fuel_and_Light` | CPI sub-index A.5 |
 
 **Formula:**
 $$ Y_t = c + A_1 Y_{t-1} + A_2 Y_{t-2} + \dots + A_p Y_{t-p} + u_t $$
-Where $Y_t$ is a $3 \times 1$ vector of endogenous variables at time $t$:
+Where $Y_t$ is a $3 \times 1$ vector of first-differenced endogenous variables:
 $$ Y_t = \begin{bmatrix} \Delta \text{CPI}_t \\ \Delta \text{Food\_and\_Beverages}_t \\ \Delta \text{Fuel\_and\_Light}_t \end{bmatrix} $$
-$c$ is a vector of constants, $A_i$ are $3 \times 3$ coefficient matrices, and $u_t$ is a vector of error terms.
-### Model 2: Proposed VAR (Miscellaneous, Housing, & Macro Controls)
-Modern inflation is increasingly driven by sticky components (Housing, Services) and external shocks. We expand the VAR framework to include:
-- `Miscellaneous` (often used as a proxy for Services in Indian CPI)
-- `Housing`
-- `Log_USD_INR`
-- `Macro Controls` (Repo Rate, Log Reserve Money, Log Trade Balance, Log Forex Reserves)
+$c$ is a vector of constants, $A_i$ are $3 \times 3$ coefficient matrices, and $u_t \sim \text{WN}(0, \Sigma)$ is a vector white-noise error term.
+
+### Model 2: Proposed VAR (Services, Housing & Macro Controls)
+
+Modern inflation is increasingly driven by sticky components (Housing, Services) and external shocks. The VAR framework is expanded to an **8-variable system** that adds:
+
+| Variable | Description |
+|---|---|
+| `Miscellaneous` | CPI sub-index A.6 — proxy for services inflation |
+| `Housing` | CPI sub-index A.4 |
+| `Log_USD_INR` | Log of daily INR/USD rate (source: **DEXINUS.xlsx**, FRED) |
+| `Repo_Rate` | RBI Repo Rate (% p.a.) |
+| `Log_Reserve_Money` | Log of RBI Reserve Money (₹ crore) |
+| `Log_Trade_Balance` | $\log(\text{Exports}) - \log(\text{Imports})$ in USD |
+| `Log_Forex_Reserves` | Log of Total Foreign Exchange Reserves (USD million) |
+
+Lag order $p$ is again chosen by **AIC** on the training set.
 
 **Formula:**
 $$ Z_t = \mu + B_1 Z_{t-1} + B_2 Z_{t-2} + \dots + B_p Z_{t-p} + \varepsilon_t $$
-Where $Z_t$ is an $8 \times 1$ vector of differenced endogenous variables:
+Where $Z_t$ is an $8 \times 1$ vector of first-differenced endogenous variables:
 $$ Z_t = \begin{bmatrix} \Delta \text{CPI}_t \\ \Delta \text{Miscellaneous}_t \\ \Delta \text{Housing}_t \\ \Delta \log(\text{USD/INR})_t \\ \Delta \text{Repo\_Rate}_t \\ \Delta \log(\text{Reserve\_Money})_t \\ \Delta \log(\text{Trade\_Balance})_t \\ \Delta \log(\text{Forex\_Reserves})_t \end{bmatrix} $$
 
-*Note: Since the variables exhibit cointegration based on the Johansen test, estimating a VAR on differenced data provides robust short-term forecasting, though a structural VECM could explicitly model the long-run adjustment.*
+$\mu$ is a vector of constants, $B_i$ are $8 \times 8$ coefficient matrices, and $\varepsilon_t \sim \text{WN}(0, \Omega)$.
+
+> **Note:** The Model 2 VAR forecasts for the macro controls also serve as the source of future exogenous values for **Model 4** (ARDL with Controls), ensuring full pipeline consistency.
+
+*Note: Since several variables exhibit cointegration based on the Johansen test, a VAR on first-differenced data provides robust short-term forecasting, though a structural VECM could explicitly capture long-run adjustment dynamics.*
 
 ### Model 3: Autoregressive Distributed Lag — ARDL(1, 1, 1)
 

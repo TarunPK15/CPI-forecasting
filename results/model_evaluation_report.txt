@@ -5,8 +5,8 @@ Model 1: Benchmark VAR (Headline CPI, Food_and_Beverages, Fuel_and_Light)
   MAE: 1.9816
 
 Model 2: Proposed VAR (Headline CPI, Miscellaneous, Housing, Log_USD_INR, Repo_Rate, Log_Reserve_Money, Log_Trade_Balance, Log_Forex_Reserves)
-  RMSE: 2.5379
-  MAE: 2.2144
+  RMSE: 2.8555
+  MAE: 2.5555
 
 --- Model 3: ARDL Candidate Comparison (dependent: Delta CPI | exog: Food, Fuel) ---
   Specification             AIC        BIC       RMSE        MAE
@@ -24,12 +24,12 @@ Model 3: ARDL(1,1,1) — ARDL (Headline CPI with Food and Fuel distributed lags)
 --- Model 4: ARDL+Controls Candidate Comparison (exog: Food, Fuel, USD_INR, Repo, ReserveM, TradeBal, Forex) ---
   Specification                 AIC        BIC       RMSE        MAE
   --------------------------------------------------------------
-  ARDL4(1,1,1ctrl)         -44.5057     0.7727     0.6064     0.4471
-  ARDL4(1,2,1ctrl)         -43.7834     6.8220     0.6580     0.5056
-  ARDL4(2,2,1ctrl)         -41.9412    11.1380     0.6403     0.4847
+  ARDL4(1,1,1ctrl)         -42.9468     2.3316     0.3773     0.2888
+  ARDL4(1,2,1ctrl)         -42.3924     8.2129     0.4419     0.3472
+  ARDL4(2,2,1ctrl)         -40.4763    12.6029     0.4343     0.3310
   --------------------------------------------------------------
-  Selected: ARDL4(1,1,1ctrl)  (lowest AIC = -44.5057)
+  Selected: ARDL4(1,1,1ctrl)  (lowest AIC = -42.9468)
 
 Model 4: ARDL4(1,1,1ctrl) — ARDL with Controls (Food, Fuel + Macro Variables)
-  RMSE: 0.6064
-  MAE: 0.4471
+  RMSE: 0.3773
+  MAE: 0.2888
